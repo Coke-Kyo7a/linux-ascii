@@ -1,32 +1,26 @@
 # linux-ascii
 
 Print Tux, the Linux mascot, in your terminal. One file, pure bash, no runtime
-dependencies — and he waddles if you ask nicely.
+dependencies — and he hops across if you ask nicely.
 
 ```
 $ Linux
-     .-------.
-    /  o   o  \
-    |    ^    |
-     \  ---  /
-     .'     '.
-   /           \
-  |  ._______.  |
-  |  |       |  |
-  |  '-------'  |
-   \           /
-    '-._____.-'
-      _|   |_
-     (__) (__)
+        .--.
+       |o_o |
+       |:_/ |
+      //   \ \
+     (|     | )
+    /'\_   _/`\
+    \___)=(___/
 ```
 
 ```
 $ Linux -a
-(tux rocks from foot to foot, waddles to the middle of the terminal,
- blinks twice, and stops)
+(tux hops to the middle of the terminal, blinks twice, and settles there)
 ```
 
-Prefer the seven-line penguin that 1.0 shipped? `Linux --classic`.
+The art is exactly the same in both cases: the animation only *moves* the
+penguin, it never redraws him, so the silhouette you like is never distorted.
 
 ## Installation
 
@@ -67,13 +61,12 @@ Usage: Linux [OPTIONS]
 Print Tux, the Linux mascot.
 
 Options:
-  -a, --animate        waddle to the middle of the terminal, then stop
-  -l, --loop           keep waddling until interrupted (implies -a)
+  -a, --animate        hop across the terminal, then settle in the middle
+  -l, --loop           keep hopping until interrupted (implies -a)
   -s, --speed SECS     seconds per animation frame (default 0.05)
   -c, --color          always colorize
   -p, --plain          never colorize
   -r, --rainbow        cycle colors while animating
-      --classic        print the original 1.0 seven-line Tux
   -v, --version        print version
   -h, --help           print this help
 
@@ -89,30 +82,31 @@ Examples:
 ```sh
 Linux                  # plain penguin, colorized when stdout is a terminal
 Linux -p               # guaranteed plain ASCII, good for pipes and files
-Linux -a               # waddle to the middle, blink, stop
-Linux -l               # waddle forever, until you press Ctrl-C
-Linux -a -s 0.03 -r    # fast, rainbow-colored waddle
-Linux --classic        # the original seven-line Tux, no animation
+Linux -a               # hop to the middle, blink, settle
+Linux -l               # hop forever, until you press Ctrl-C
+Linux -a -s 0.03       # faster hop
+Linux -a -r            # color-cycling hop
 Linux -p >> ~/.motd    # plain art in a login banner
 ```
 
 ## The animation
 
-Tux is drawn from three parts — head, body, legs-and-feet — so they can move
-independently. One waddle cycle is four frames:
+An eight-frame hop, described by one line of code:
 
-| frame | body | feet | bob |
-|-------|------|------|-----|
-| 1 | leans left | swings right | down |
-| 2 | centered | centered | up |
-| 3 | leans right | swings left | down |
-| 4 | centered | centered | up |
+```sh
+HOP=(0 1 2 2 1 0 0 0)     # rows of lift, per frame
+```
 
-The body and the feet sway in opposite directions, and the bob lands on the
-frames where both are planted. That phase relationship is what reads as
-walking; sliding the whole sprite sideways just reads as shaking, which is
-what the first attempt did. He blinks on a loose schedule rather than every
-cycle, and after arriving he blinks twice before the screen is handed back.
+Two frames at the apex and two on the ground: the flat top of the arc is what
+makes it read as a jump instead of a vibration, and the dwell on landing is
+what gives it weight. He blinks on a loose schedule rather than every hop, and
+on arrival he blinks twice before the screen is handed back.
+
+Earlier versions tried to *waddle* — sliding the sprite sideways, then swaying
+split body parts. Both looked wrong with this art: the seven-line Tux is drawn
+in three-quarter view, so shifting any part of it visibly skews the outline.
+Moving him vertically is the only motion that leaves every pixel exactly where
+the artist put it.
 
 ## Behavior notes
 
@@ -134,22 +128,20 @@ cycle, and after arriving he blinks twice before the screen is handed back.
 
 ## Customizing
 
-The art lives in the `ART` heredocs near the top of `Linux`:
+The art is one heredoc near the top of `Linux`, and `TUX_BLINK` is the same
+penguin with closed eyes (keep the two the same width so blinking does not
+shift anything):
 
 ```sh
-mapfile -t HEAD <<'ART'
-     .-------.
-    /  o   o  \
-    |    ^    |
-     \  ---  /
+mapfile -t TUX <<'ART'
+        .--.
+       |o_o |
+       ...
 ART
 ```
 
-`HEAD` is four rows, and the eyes must stay on row 1 — that is the row the
-blink swaps for `EYES_SHUT`. `BODY` and `FEET` are drawn as-is. Width,
-centring, walk bounds and the erase band are all derived from the parts, so
-adding or removing a row cannot desync them; but keep the parts centre-aligned
-on the same column, or the waddle will look lopsided.
+Width, centring, hop bounds and the erase band are all derived from the art,
+so adding or removing a line cannot desync them.
 
 ## Requirements
 
