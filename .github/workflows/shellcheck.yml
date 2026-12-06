@@ -22,3 +22,6 @@ jobs:
           )
           printf 'linting: %s\n' "${scripts[@]}"
           shellcheck -S style "${scripts[@]}"
+
+      - name: Check that README documents the real options
+        run: ./tests/readme-sync.sh

@@ -50,6 +50,8 @@ ln -s ~/.local/bin/Linux ~/.local/bin/tux
 
 ## Usage
 
+`Linux -h` prints exactly this:
+
 ```
 Usage: Linux [OPTIONS]
 
@@ -63,6 +65,12 @@ Options:
   -r, --rainbow        cycle colors while animating
   -v, --version        print version
   -h, --help           print this help
+
+Environment:
+  NO_COLOR             if set, disables color (see no-color.org)
+  COLUMNS, LINES       terminal size, used when stty/tput are unavailable
+
+With -a and stdout not a terminal, the static penguin is printed instead.
 ```
 
 Examples:
@@ -72,7 +80,7 @@ Linux                  # plain penguin, colorized when stdout is a terminal
 Linux -p               # guaranteed plain ASCII, good for pipes and files
 Linux -a               # waddle across the screen, then print the static Tux
 Linux -a -s 0.03 -r    # fast, rainbow-colored waddle
-Linux >> ~/.motd       # yes, that works too
+Linux -p >> ~/.motd    # plain art in a login banner
 ```
 
 ## Behavior notes
@@ -117,11 +125,12 @@ about.
 ## Development
 
 ```sh
-shellcheck Linux    # the script is shellcheck-clean at -S style
-./Linux -p | cat    # no escape sequences on this path
+shellcheck -S style Linux      # the script is shellcheck-clean
+./tests/readme-sync.sh         # README usage block matches `Linux -h`
+./Linux -p | od -c             # no escape sequences on the plain path
 ```
 
-CI runs `shellcheck -S style` on every push and pull request.
+CI runs both checks on every push and pull request.
 
 ## License
 
