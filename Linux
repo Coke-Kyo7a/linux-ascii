@@ -1,25 +1,56 @@
 #!/usr/bin/env bash
-# linux-ascii — print Tux, the Linux mascot.
-# Pure bash. No subshells, no external programs on the default path.
+# linux-ascii — print Tux, the Linux mascot, and make him walk.
+# Pure bash: no cat, no echo, no subshells on the drawing path.
 #
-#   Linux            static penguin
-#   Linux -a         waddle across the terminal
-#   Linux -h         help
+#   Linux            print the penguin
+#   Linux -a         waddle to the middle of the terminal, blink, exit
+#   Linux --classic  print the original seven-line Tux instead
+#   Linux -h         everything else
 #
-# Art lives in the TUX heredoc below; edit it and everything (width,
-# centring, animation bounds) adapts automatically.
+# The sprite is built from parts (head / body / feet) so the animation can
+# move them independently; see the ART section below.
 
 set -uo pipefail
 
-VERSION=1.0.0
-SPEED=0.06
-MODE=static          # static | animate
-COLOR=auto           # auto | always | never
+VERSION=1.1.0
+SPEED=0.05
+MODE=static
+COLOR=auto
 RAINBOW=0
+LOOP=0
+CLASSIC_MODE=0
 
-# ---------------------------------------------------------------- art --------
+# ------------------------------------------------------------------ art ------
 
-mapfile -t TUX <<'ART'
+# Head: 4 rows. The eyes are row 1, so blinking is a one-row swap.
+mapfile -t HEAD <<'ART'
+    .-------.
+   /  o   o  \
+   |    ^    |
+    \  ---  /
+ART
+EYES_OPEN=${HEAD[1]}
+EYES_SHUT="   /  -   -  \\"
+
+# Body: 7 rows. Row 0 is the shoulder that tucks under the chin.
+mapfile -t BODY <<'ART'
+    .'     '.
+   /           \
+  |  ._______.  |
+  |  |       |  |
+  |  '-------'  |
+   \           /
+    '-._____.-'
+ART
+
+# Legs and feet. These sway out of phase with the body — that is the waddle.
+mapfile -t FEET <<'ART'
+     _|   |_
+     (__) (__)
+ART
+
+# The original seven-line Tux that shipped in 1.0.0, kept for --classic.
+mapfile -t CLASSIC <<'ART'
         .--.
        |o_o |
        |:_/ |
@@ -29,21 +60,25 @@ mapfile -t TUX <<'ART'
     \___)=(___/
 ART
 
-HEIGHT=${#TUX[@]}
-WIDTH=0
-for line in "${TUX[@]}"; do
-  (( ${#line} > WIDTH )) && WIDTH=${#line}
+S_H=${#HEAD[@]}
+S_B=${#BODY[@]}
+S_F=${#FEET[@]}
+S_HGT=$(( S_H + S_B + S_F ))
+S_W=0
+for line in "${HEAD[@]}" "${BODY[@]}" "${FEET[@]}"; do
+  (( ${#line} > S_W )) && S_W=${#line}
 done
+(( S_W += 2 ))   # one column of slack each side, so swaying never clips
 
-# Soft-teal everywhere, readable on light and dark backgrounds alike.
 FG_MAIN='\033[38;5;44m'
+FG_CLASSIC='\033[38;5;250m'
 FG_RAINBOW=(
   '\033[38;5;203m' '\033[38;5;214m' '\033[38;5;220m'
   '\033[38;5;114m' '\033[38;5;81m'  '\033[38;5;141m'
 )
 RESET='\033[0m'
 
-# ---------------------------------------------------------------- errors ----
+# --------------------------------------------------------------- helpers -----
 
 die() {
   printf 'Linux: %s\n' "$1" >&2
@@ -58,11 +93,13 @@ usage() {
     'Print Tux, the Linux mascot.' \
     '' \
     'Options:' \
-    '  -a, --animate        waddle Tux across the terminal, then exit' \
-    '  -s, --speed SECS     seconds per animation frame (default 0.06)' \
+    '  -a, --animate        waddle to the middle of the terminal, then stop' \
+    '  -l, --loop           keep waddling until interrupted (implies -a)' \
+    '  -s, --speed SECS     seconds per animation frame (default 0.05)' \
     '  -c, --color          always colorize' \
     '  -p, --plain          never colorize' \
     '  -r, --rainbow        cycle colors while animating' \
+    '      --classic        print the original 1.0 seven-line Tux' \
     '  -v, --version        print version' \
     '  -h, --help           print this help' \
     '' \
@@ -74,14 +111,16 @@ usage() {
   exit 0
 }
 
-# ---------------------------------------------------------------- parse ------
+# ----------------------------------------------------------------- parse -----
 
 while (( $# )); do
   case $1 in
     -a|--animate) MODE=animate ;;
+    -l|--loop)    MODE=animate; LOOP=1 ;;
     -c|--color)   COLOR=always ;;
     -p|--plain)   COLOR=never ;;
     -r|--rainbow) RAINBOW=1 ;;
+    --classic)    CLASSIC_MODE=1 ;;
     -v|--version) printf 'linux-ascii %s\n' "$VERSION"; exit 0 ;;
     -h|--help)    usage ;;
     -s|--speed)
@@ -103,8 +142,9 @@ while (( $# )); do
 done
 
 [[ $SPEED =~ ^[0-9]*\.?[0-9]+$ ]] || die "invalid speed '$SPEED'"
-
-# ---------------------------------------------------------------- color ------
+if (( CLASSIC_MODE )) && [[ $MODE == animate ]]; then
+  die "--classic art has no walk cycle; drop --classic or drop -a"
+fi
 
 use_color=0
 if [[ $COLOR == always ]]; then
@@ -113,15 +153,48 @@ elif [[ $COLOR == auto && -t 1 && -z ${NO_COLOR:-} && ${TERM:-dumb} != dumb ]]; 
   use_color=1
 fi
 
-paint() { # $1 = escape, $2 = text
+# ----------------------------------------------------------------- paint -----
+
+# Set VAR to TEXT wrapped in ESC, or bare when color is off. No subshells.
+painted() { # $1 = target var, $2 = escape, $3 = text
   if (( use_color )); then
-    printf '%b%s%b' "$1" "$2" "$RESET"
+    printf -v "$1" '%b%s%b' "$2" "$3" "$RESET"
   else
-    printf '%s' "$2"
+    printf -v "$1" '%s' "$3"
   fi
 }
 
-# ---------------------------------------------------------------- size -------
+# ---------------------------------------------------------------- static -----
+
+print_static() {
+  local line painted_line escape=$FG_MAIN
+  (( CLASSIC_MODE )) && escape=$FG_CLASSIC
+  local -a rows
+  if (( CLASSIC_MODE )); then
+    rows=("${CLASSIC[@]}")
+  else
+    rows=(" ${HEAD[0]}" " ${EYES_OPEN}" " ${HEAD[2]}" " ${HEAD[3]}" " ${BODY[@]}")
+    rows+=(" ${FEET[@]}")
+  fi
+  for line in "${rows[@]}"; do
+    painted painted_line "$escape" "$line"
+    printf '%s\n' "$painted_line"
+  done
+}
+
+# -------------------------------------------------------------- animation ----
+
+ALT_SCREEN=0
+# The stray "end synchronized update" is deliberate: if we are interrupted
+# mid-frame the terminal is otherwise left holding a half-finished update
+# and the screen appears frozen. Closing an already-closed block is a no-op.
+restore() {
+  (( ALT_SCREEN )) && printf '\033[?25h\033[0m\033[?2026l\033[?1049l'
+  return 0
+}
+trap restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 term_size() {
   local size
@@ -138,82 +211,126 @@ term_size() {
   (( COLS > 0 )) || COLS=80
 }
 
-# ---------------------------------------------------------------- static -----
+frame_color() { # $1 = frame index
+  if (( RAINBOW )); then
+    COLOR_ARG=${FG_RAINBOW[$(( $1 % ${#FG_RAINBOW[@]} ))]}
+  else
+    COLOR_ARG=$FG_MAIN
+  fi
+}
 
-print_static() {
-  local line
-  for line in "${TUX[@]}"; do
-    paint "$FG_MAIN" "$line"
-    printf '\n'
+buf=''
+
+# Append one whole frame — erase band, then every sprite row — to `buf`.
+# Nothing is written here: the caller flushes the frame in a single write so
+# the terminal can never show a half-drawn penguin.
+emit_frame() { # $1 col, $2 body pad (0..2), $3 feet pad (0..2), $4 bob, $5 eyes, $6 color, $7 top
+  local col=$1 bpad=$2 fpad=$3 bob=$4 eyes=$5 color=$6 top=$7
+  local i row esc line painted_line blank
+  local -a rows=()
+
+  (( bob )) && rows+=('')
+  blank=$(printf '%*s' "$bpad" '')
+  rows+=("$blank${HEAD[0]}" "$blank$eyes" "$blank${HEAD[2]}" "$blank${HEAD[3]}")
+  for line in "${BODY[@]}"; do rows+=("$blank$line"); done
+  blank=$(printf '%*s' "$fpad" '')
+  for line in "${FEET[@]}"; do rows+=("$blank$line"); done
+
+  for (( row = 0; row <= S_HGT; row++ )); do
+    printf -v esc '\033[%d;1H\033[K' $(( top + row ))
+    buf+=$esc
+  done
+  for (( i = 0; i < ${#rows[@]}; i++ )); do
+    printf -v esc '\033[%d;%dH' $(( top + i )) "$col"
+    painted painted_line "$color" "${rows[i]}"
+    buf+=$esc$painted_line
   done
 }
 
-# -------------------------------------------------------------- animation ----
-
-restore() {
-  (( ALT_SCREEN )) && printf '\033[?25h\033[0m\033[?1049l'
-  return 0
-}
-ALT_SCREEN=0
-trap restore EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-# Erase only our band of rows, then redraw — no artifacts, no full clear.
-erase_band() { # $1 = top row
-  local i
-  for (( i = 0; i < HEIGHT; i++ )); do
-    printf '\033[%d;1H\033[K' $(( $1 + i ))
-  done
-}
-
-draw() { # $1 = top row, $2 = column, $3 = waddle shift, $4 = color
-  local i
-  for (( i = 0; i < HEIGHT; i++ )); do
-    printf '\033[%d;%dH' $(( $1 + i )) $(( $2 + $3 ))
-    paint "$4" "${TUX[i]}"
-  done
+flush_frame() {
+  printf '%s' "$buf"
+  buf=''
 }
 
 animate() {
   term_size
-  if (( COLS < WIDTH + 4 || ROWS < HEIGHT + 2 )); then
+  if (( COLS < S_W + 4 || ROWS < S_HGT + 3 )); then
     print_static
     return 0
   fi
 
-  local top=$(( (ROWS - HEIGHT) / 2 + 1 ))
-  local limit=$(( COLS - WIDTH - 1 ))
-  local col=1 shift color idx=0
+  local top=$(( (ROWS - S_HGT) / 2 ))
+  (( top < 1 )) && top=1
 
+  local start=2
+  local goal
+  if (( LOOP )); then
+    goal=$(( COLS - S_W - 1 ))
+  else
+    goal=$(( (COLS - S_W) / 2 ))
+  fi
+  (( goal <= start )) && goal=$(( start + 1 ))
+
+  # Body and feet sway in opposite directions, and the bob lands on the
+  # planted frames. That phase relationship is what reads as a waddle;
+  # moving the whole sprite sideways just reads as shaking.
+  local -a bpad=(0 1 2 1) fpad=(2 1 0 1) bob=(1 0 1 0)
+
+  local col=$start step=0 phase eyes color
   printf '\033[?1049h\033[?25l\033[2J'
   ALT_SCREEN=1
-  while (( col < limit )); do
-    for shift in 0 1; do
-      erase_band "$top"
-      if (( RAINBOW )); then
-        color=${FG_RAINBOW[idx % ${#FG_RAINBOW[@]}]}
-      else
-        color=$FG_MAIN
+
+  while :; do
+    phase=$(( step % 4 ))
+    # A fixed blink every cycle looks hypnotic, so blink on a loose schedule.
+    eyes=$EYES_OPEN
+    (( step % 19 == 13 )) && eyes=$EYES_SHUT
+
+    frame_color $(( step / 2 ))
+    color=$COLOR_ARG
+
+    buf+=$'\033[?2026h'
+    emit_frame "$col" "${bpad[phase]}" "${fpad[phase]}" "${bob[phase]}" \
+      "$eyes" "$color" "$top"
+    buf+=$'\033[?2026l'
+    flush_frame
+
+    sleep "$SPEED" 2>/dev/null || sleep 0.1
+
+    # One column of travel per two frames, so the waddle has time to read.
+    (( step % 2 )) && (( col < goal )) && col=$(( col + 1 ))
+    step=$(( step + 1 ))
+
+    if (( col >= goal )); then
+      if (( LOOP )); then
+        (( col = start ))
+      elif (( step % 2 == 0 )); then
+        break
       fi
-      draw "$top" "$col" "$shift" "$color"
-      sleep "$SPEED" 2>/dev/null || sleep 0.1
-    done
-    (( col += 2, idx++ ))
+    fi
   done
 
-  # Hand the screen back, then leave the mascot behind so the fun
-  # doesn't end on an empty terminal.
+  # Arrival: settle, then blink twice, so he looks alive rather than parked.
+  local settle
+  for settle in 0 1 2 3 4 5 6 7; do
+    eyes=$EYES_OPEN
+    (( settle == 2 || settle == 5 )) && eyes=$EYES_SHUT
+    frame_color 0
+    buf+=$'\033[?2026h'
+    emit_frame "$col" 1 1 0 "$eyes" "$COLOR_ARG" "$top"
+    buf+=$'\033[?2026l'
+    flush_frame
+    sleep 0.11 2>/dev/null
+  done
+
   restore
   ALT_SCREEN=0
-  sleep 0.15 2>/dev/null
   print_static
-  return 0
 }
 
-# ---------------------------------------------------------------- main -------
+# ------------------------------------------------------------------ main -----
 
-if [[ $MODE == animate ]] && [[ -t 1 ]]; then
+if [[ $MODE == animate && -t 1 ]]; then
   animate
 else
   print_static

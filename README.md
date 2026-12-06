@@ -5,19 +5,28 @@ dependencies — and he waddles if you ask nicely.
 
 ```
 $ Linux
-        .--.
-       |o_o |
-       |:_/ |
-      //   \ \
-     (|     | )
-    /'\_   _/`\
-    \___)=(___/
+     .-------.
+    /  o   o  \
+    |    ^    |
+     \  ---  /
+     .'     '.
+   /           \
+  |  ._______.  |
+  |  |       |  |
+  |  '-------'  |
+   \           /
+    '-._____.-'
+      _|   |_
+     (__) (__)
 ```
 
 ```
 $ Linux -a
-(tux waddles across your terminal, then stays put)
+(tux rocks from foot to foot, waddles to the middle of the terminal,
+ blinks twice, and stops)
 ```
+
+Prefer the seven-line penguin that 1.0 shipped? `Linux --classic`.
 
 ## Installation
 
@@ -58,11 +67,13 @@ Usage: Linux [OPTIONS]
 Print Tux, the Linux mascot.
 
 Options:
-  -a, --animate        waddle Tux across the terminal, then exit
-  -s, --speed SECS     seconds per animation frame (default 0.06)
+  -a, --animate        waddle to the middle of the terminal, then stop
+  -l, --loop           keep waddling until interrupted (implies -a)
+  -s, --speed SECS     seconds per animation frame (default 0.05)
   -c, --color          always colorize
   -p, --plain          never colorize
   -r, --rainbow        cycle colors while animating
+      --classic        print the original 1.0 seven-line Tux
   -v, --version        print version
   -h, --help           print this help
 
@@ -78,10 +89,30 @@ Examples:
 ```sh
 Linux                  # plain penguin, colorized when stdout is a terminal
 Linux -p               # guaranteed plain ASCII, good for pipes and files
-Linux -a               # waddle across the screen, then print the static Tux
+Linux -a               # waddle to the middle, blink, stop
+Linux -l               # waddle forever, until you press Ctrl-C
 Linux -a -s 0.03 -r    # fast, rainbow-colored waddle
+Linux --classic        # the original seven-line Tux, no animation
 Linux -p >> ~/.motd    # plain art in a login banner
 ```
+
+## The animation
+
+Tux is drawn from three parts — head, body, legs-and-feet — so they can move
+independently. One waddle cycle is four frames:
+
+| frame | body | feet | bob |
+|-------|------|------|-----|
+| 1 | leans left | swings right | down |
+| 2 | centered | centered | up |
+| 3 | leans right | swings left | down |
+| 4 | centered | centered | up |
+
+The body and the feet sway in opposite directions, and the bob lands on the
+frames where both are planted. That phase relationship is what reads as
+walking; sliding the whole sprite sideways just reads as shaking, which is
+what the first attempt did. He blinks on a loose schedule rather than every
+cycle, and after arriving he blinks twice before the screen is handed back.
 
 ## Behavior notes
 
@@ -90,31 +121,35 @@ Linux -p >> ~/.motd    # plain art in a login banner
 - **Animation** requires a terminal. Piped output falls back to the static
   penguin, so `Linux -a | tee file` never writes escape sequences into a file.
 - **Terminal size** comes from `stty`, then `tput`, then `$COLUMNS`/`$LINES`,
-  then 80×24. If the window is too small for the penguin, `-a` quietly prints
-  the static version instead of a garbled half-penguin.
-- **Clean exit**: animation runs on the alternate screen, the cursor is always
-  restored, and Ctrl-C is cleaned up via `trap`. No leftover `^[[?25l` ghosts
-  in your prompt.
-- **Zero external commands** on the default path — no `cat`, no `echo`, just
-  bash builtins. Animation additionally needs `sleep`.
+  then 80×24. If the window is too short or narrow for the sprite, `-a`
+  quietly prints the static version instead of a garbled half-penguin.
+- **No tearing**: every frame is composed in memory and pushed with a single
+  write, wrapped in the synchronized-update escape (`DEC 2026`) — terminals
+  that support it never paint a half-drawn penguin, and terminals that do not
+  ignore the sequence.
+- **Clean exit**: the animation runs on the alternate screen, the cursor is
+  always restored, and Ctrl-C is cleaned up via `trap`, including in `-l`.
+- **Zero external commands** on the static path — no `cat`, no `echo`, just
+  bash builtins and `printf`. Animation additionally needs `sleep`.
 
 ## Customizing
 
-The art lives in one heredoc near the top of `Linux`:
+The art lives in the `ART` heredocs near the top of `Linux`:
 
 ```sh
-mapfile -t TUX <<'ART'
-        .--.
-       |o_o |
-       ...
+mapfile -t HEAD <<'ART'
+     .-------.
+    /  o   o  \
+    |    ^    |
+     \  ---  /
 ART
 ```
 
-Change the lines and everything follows: width, centering, animation bounds and
-erasing are all derived from the art itself, so you can't desync them by
-editing. Two rules: keep the lines quoted (`'ART'`, not `ART`) so `$` and
-backticks stay literal, and keep every line within the terminal width you care
-about.
+`HEAD` is four rows, and the eyes must stay on row 1 — that is the row the
+blink swaps for `EYES_SHUT`. `BODY` and `FEET` are drawn as-is. Width,
+centring, walk bounds and the erase band are all derived from the parts, so
+adding or removing a row cannot desync them; but keep the parts centre-aligned
+on the same column, or the waddle will look lopsided.
 
 ## Requirements
 
@@ -126,7 +161,7 @@ about.
 
 ```sh
 shellcheck -S style Linux      # the script is shellcheck-clean
-./tests/readme-sync.sh         # README usage block matches `Linux -h`
+./tests/readme-sync.sh         # README usage and art blocks match the output
 ./Linux -p | od -c             # no escape sequences on the plain path
 ```
 
