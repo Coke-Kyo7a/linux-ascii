@@ -1,6 +1,25 @@
 #!/usr/bin/env bash
-# linux-ascii: 打印一只 ASCII 小企鹅
-cat <<'PENGUIN'
+# linux-ascii — print Tux, the Linux mascot.
+# Pure bash. No subshells, no external programs on the default path.
+#
+#   Linux            static penguin
+#   Linux -a         waddle across the terminal
+#   Linux -h         help
+#
+# Art lives in the TUX heredoc below; edit it and everything (width,
+# centring, animation bounds) adapts automatically.
+
+set -uo pipefail
+
+VERSION=1.0.0
+SPEED=0.06
+MODE=static          # static | animate
+COLOR=auto           # auto | always | never
+RAINBOW=0
+
+# ---------------------------------------------------------------- art --------
+
+mapfile -t TUX <<'ART'
         .--.
        |o_o |
        |:_/ |
@@ -8,4 +27,194 @@ cat <<'PENGUIN'
      (|     | )
     /'\_   _/`\
     \___)=(___/
-PENGUIN
+ART
+
+HEIGHT=${#TUX[@]}
+WIDTH=0
+for line in "${TUX[@]}"; do
+  (( ${#line} > WIDTH )) && WIDTH=${#line}
+done
+
+# Soft-teal everywhere, readable on light and dark backgrounds alike.
+FG_MAIN='\033[38;5;44m'
+FG_RAINBOW=(
+  '\033[38;5;203m' '\033[38;5;214m' '\033[38;5;220m'
+  '\033[38;5;114m' '\033[38;5;81m'  '\033[38;5;141m'
+)
+RESET='\033[0m'
+
+# ---------------------------------------------------------------- errors ----
+
+die() {
+  printf 'Linux: %s\n' "$1" >&2
+  printf "Try 'Linux -h' for usage.\n" >&2
+  exit 2
+}
+
+usage() {
+  printf '%s\n' \
+    'Usage: Linux [OPTIONS]' \
+    '' \
+    'Print Tux, the Linux mascot.' \
+    '' \
+    'Options:' \
+    '  -a, --animate        waddle Tux across the terminal, then exit' \
+    '  -s, --speed SECS     seconds per animation frame (default 0.06)' \
+    '  -c, --color          always colorize' \
+    '  -p, --plain          never colorize' \
+    '  -r, --rainbow        cycle colors while animating' \
+    '  -v, --version        print version' \
+    '  -h, --help           print this help' \
+    '' \
+    'Environment:' \
+    '  NO_COLOR             if set, disables color (see no-color.org)' \
+    '  COLUMNS, LINES       terminal size, used when stty/tput are unavailable' \
+    '' \
+    'With -a and stdout not a terminal, the static penguin is printed instead.'
+  exit 0
+}
+
+# ---------------------------------------------------------------- parse ------
+
+while (( $# )); do
+  case $1 in
+    -a|--animate) MODE=animate ;;
+    -c|--color)   COLOR=always ;;
+    -p|--plain)   COLOR=never ;;
+    -r|--rainbow) RAINBOW=1 ;;
+    -v|--version) printf 'linux-ascii %s\n' "$VERSION"; exit 0 ;;
+    -h|--help)    usage ;;
+    -s|--speed)
+      (( $# >= 2 )) || die "option $1 requires an argument"
+      SPEED=$2
+      shift
+      ;;
+    --speed=*) SPEED=${1#*=} ;;
+    --color=*)
+      case ${1#*=} in
+        auto|always|never) COLOR=${1#*=} ;;
+        *) die "invalid --color value '${1#*=}' (auto|always|never)" ;;
+      esac
+      ;;
+    -*) die "unknown option '$1'" ;;
+    *)  die "unexpected argument '$1'" ;;
+  esac
+  shift
+done
+
+[[ $SPEED =~ ^[0-9]*\.?[0-9]+$ ]] || die "invalid speed '$SPEED'"
+
+# ---------------------------------------------------------------- color ------
+
+use_color=0
+if [[ $COLOR == always ]]; then
+  use_color=1
+elif [[ $COLOR == auto && -t 1 && -z ${NO_COLOR:-} && ${TERM:-dumb} != dumb ]]; then
+  use_color=1
+fi
+
+paint() { # $1 = escape, $2 = text
+  if (( use_color )); then
+    printf '%b%s%b' "$1" "$2" "$RESET"
+  else
+    printf '%s' "$2"
+  fi
+}
+
+# ---------------------------------------------------------------- size -------
+
+term_size() {
+  local size
+  if size=$(stty size < /dev/tty 2>/dev/null) && [[ $size =~ ^[0-9]+\ [0-9]+$ ]]; then
+    :
+  elif size=$(tput lines cols 2>/dev/null | tr '\n' ' ') && [[ $size =~ ^[0-9]+\ [0-9]+\ $ ]]; then
+    size="${size% }"
+  else
+    size="${LINES:-24} ${COLUMNS:-80}"
+  fi
+  ROWS=${size%% *}
+  COLS=${size##* }
+  (( ROWS > 0 )) || ROWS=24
+  (( COLS > 0 )) || COLS=80
+}
+
+# ---------------------------------------------------------------- static -----
+
+print_static() {
+  local line
+  for line in "${TUX[@]}"; do
+    paint "$FG_MAIN" "$line"
+    printf '\n'
+  done
+}
+
+# -------------------------------------------------------------- animation ----
+
+restore() {
+  (( ALT_SCREEN )) && printf '\033[?25h\033[0m\033[?1049l'
+  return 0
+}
+ALT_SCREEN=0
+trap restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Erase only our band of rows, then redraw — no artifacts, no full clear.
+erase_band() { # $1 = top row
+  local i
+  for (( i = 0; i < HEIGHT; i++ )); do
+    printf '\033[%d;1H\033[K' $(( $1 + i ))
+  done
+}
+
+draw() { # $1 = top row, $2 = column, $3 = waddle shift, $4 = color
+  local i
+  for (( i = 0; i < HEIGHT; i++ )); do
+    printf '\033[%d;%dH' $(( $1 + i )) $(( $2 + $3 ))
+    paint "$4" "${TUX[i]}"
+  done
+}
+
+animate() {
+  term_size
+  if (( COLS < WIDTH + 4 || ROWS < HEIGHT + 2 )); then
+    print_static
+    return 0
+  fi
+
+  local top=$(( (ROWS - HEIGHT) / 2 + 1 ))
+  local limit=$(( COLS - WIDTH - 1 ))
+  local col=1 shift color idx=0
+
+  printf '\033[?1049h\033[?25l\033[2J'
+  ALT_SCREEN=1
+  while (( col < limit )); do
+    for shift in 0 1; do
+      erase_band "$top"
+      if (( RAINBOW )); then
+        color=${FG_RAINBOW[idx % ${#FG_RAINBOW[@]}]}
+      else
+        color=$FG_MAIN
+      fi
+      draw "$top" "$col" "$shift" "$color"
+      sleep "$SPEED" 2>/dev/null || sleep 0.1
+    done
+    (( col += 2, idx++ ))
+  done
+
+  # Hand the screen back, then leave the mascot behind so the fun
+  # doesn't end on an empty terminal.
+  restore
+  ALT_SCREEN=0
+  sleep 0.15 2>/dev/null
+  print_static
+  return 0
+}
+
+# ---------------------------------------------------------------- main -------
+
+if [[ $MODE == animate ]] && [[ -t 1 ]]; then
+  animate
+else
+  print_static
+fi
