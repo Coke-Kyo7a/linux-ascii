@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Linux: 打印一只 ASCII 小企鹅
+cat <<'PENGUIN'
+        .--.
+       |o_o |
+       |:_/ |
+      //   \ \
+     (|     | )
+    /'\_   _/`\
+    \___)=(___/
+PENGUIN
