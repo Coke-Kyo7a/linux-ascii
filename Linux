@@ -1,62 +1,11 @@
 #!/usr/bin/env bash
-# linux-ascii: 一只横穿终端的 ASCII 企鹅
-# 用法: Linux [-s 每帧秒数]
-
-speed=0.06
-while getopts ":s:" opt; do
-  case "$opt" in
-    s) speed="$OPTARG" ;;
-    *) printf 'Usage: Linux [-s seconds]\n' >&2; exit 2 ;;
-  esac
-done
-
-cols=$(tput cols 2>/dev/null || echo 80)
-rows=$(tput lines 2>/dev/null || echo 24)
-top=$(( rows / 2 - 3 ))
-[ "$top" -lt 1 ] && top=1
-
-# 两帧：同一只企鹅，交替错开一列，看着就像在摇摇摆摆地走
-frame=(
-  '   .--.'
-  '  |o_o |'
-  '  |:_/ |'
-  ' //   \ \'
-  '(|     | )'
-  "/'\_   _/\`\\"
-  '\___)=(___/'
-)
-
-width=12
-padding=$(printf '%*s' "$width" '')
-
-draw() {
-  local col=$1 shift=$2 i=0 line
-  for line in "${frame[@]}"; do
-    printf '\033[%d;%dH%s' "$(( top + i ))" "$(( col + shift ))" "$line"
-    i=$(( i + 1 ))
-  done
-  printf '\033[%d;1H' "$(( top + ${#frame[@]} + 1 ))"
-}
-
-erase() {
-  local col=$1 i=0
-  while [ "$i" -lt "${#frame[@]}" ]; do
-    printf '\033[%d;%dH%s' "$(( top + i ))" "$col" "$padding"
-    i=$(( i + 1 ))
-  done
-}
-
-trap 'erase 1; printf "\033[%d;1H" "$(( top + ${#frame[@]} + 1 ))"; exit 130' INT TERM
-printf '\033[?25l'
-
-col=1
-while [ "$col" -lt "$(( cols - width ))" ]; do
-  for shift in 0 1; do
-    draw "$col" "$shift"
-    sleep "$speed"
-  done
-  erase "$col"
-  col=$(( col + 2 ))
-done
-
-printf '\033[?25h\033[%d;1H\n' "$(( top + ${#frame[@]} + 1 ))"
+# linux-ascii: 打印一只 ASCII 小企鹅
+cat <<'PENGUIN'
+        .--.
+       |o_o |
+       |:_/ |
+      //   \ \
+     (|     | )
+    /'\_   _/`\
+    \___)=(___/
+PENGUIN
